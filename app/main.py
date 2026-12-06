@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 
 from .engine import ApiError, DrillManager
+from .receipts import ReceiptStore
 from .schemas import DrillConfigIn, LogIn
 from .volume import VolumeStore
 
@@ -107,7 +109,10 @@ def create_app(manager: DrillManager | None = None) -> FastAPI:
     """构造应用；测试可注入使用临时卷目录的 manager。"""
     if manager is None:
         volume_root = os.environ.get("SHARED_VOLUME_DIR", str(BASE_DIR / "data" / "shared"))
-        manager = DrillManager(VolumeStore(volume_root))
+        receipt_root = os.environ.get("RECEIPT_DIR", str(BASE_DIR / "data" / "receipts"))
+        # 凭证目录必须与共享卷独立：即使两个环境变量误配成同一路径也立即报错。
+        receipts = ReceiptStore(receipt_root, volume_root=volume_root)
+        manager = DrillManager(VolumeStore(volume_root), receipts=receipts)
 
     app = FastAPI(
         title="UPS 停电停机演练 API",
@@ -117,6 +122,8 @@ def create_app(manager: DrillManager | None = None) -> FastAPI:
             "主机失联与 UPS 剩余供电时间；断电后主机拒收新日志、先落盘再关机；"
             "双主机确认后才停共享存储；UPS 耗尽仍未确认则失败并列出未确认设备；"
             "终判后迟到回执不改判。共享卷日志可从磁盘回读。"
+            "提交日志先写独立持久目录的受理凭证（写失败即拒收），"
+            "并可随时按主机+序号盘点已受理日志是否写进共享卷（重启后仍可用）。"
         ),
     )
     app.state.manager = manager
@@ -178,10 +185,12 @@ def create_app(manager: DrillManager | None = None) -> FastAPI:
         "/api/drills/{drill_id}/hosts/{host_id}/logs",
         tags=["logs"],
         status_code=202,
-        summary="向指定日志主机提交一条日志（仅 ready 阶段受理）",
+        summary="向指定日志主机提交一条日志（仅 ready 阶段受理；先落凭证后返回 202）",
     )
     async def submit_log(drill_id: str, host_id: str, payload: LogIn) -> dict[str, Any]:
         drill = manager.get(drill_id)
+        # 先把受理凭证同步写入独立持久目录（失败→503 拒收），
+        # 再把日志交给原有收尾流程（断电后由主机协程落卷）。
         record = manager.submit_log(drill, host_id, payload)
         return {"accepted": True, "drill_id": drill_id, "log": record.to_dict()}
 
@@ -213,6 +222,17 @@ def create_app(manager: DrillManager | None = None) -> FastAPI:
     )
     async def list_volume_files() -> dict[str, Any]:
         return {"volume_root": str(manager.volume.root), "files": manager.volume.list_files()}
+
+    @app.get(
+        "/api/drills/{drill_id}/inventory",
+        tags=["inventory"],
+        summary="盘点：按主机和序号核对受理凭证与共享卷完整记录（重启后仍可用）",
+    )
+    async def drill_inventory(drill_id: str) -> dict[str, Any]:
+        # 1) 在事件循环内快照“收尾是否仍在进行”（404 校验也在此）；
+        # 2) 阻塞式磁盘扫描放到线程池，不阻塞两台主机的落盘协程。
+        snapshot = manager.inventory_snapshot(drill_id)
+        return await asyncio.to_thread(manager.inventory, drill_id, snapshot)
 
     # ------------------------------------------------------------- 一键场景
 

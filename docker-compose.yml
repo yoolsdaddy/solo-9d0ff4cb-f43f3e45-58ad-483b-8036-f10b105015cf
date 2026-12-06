@@ -1,4 +1,4 @@
-# UPS 停电停机演练环境：一个 FastAPI 演练服务 + 一个真实共享卷命名卷。
+# UPS 停电停机演练环境：一个 FastAPI 演练服务 + 共享卷 + 独立受理凭证卷。
 # 启动：docker compose up --build
 # 试跑：curl http://localhost:8000/healthz  或  python3 scripts/api_drill.py all
 services:
@@ -13,6 +13,8 @@ services:
     environment:
       # 容器内共享卷路径；app/volume.py 在此目录下按 drills/<id>/<host>.jsonl 落盘
       SHARED_VOLUME_DIR: /data/shared
+      # 受理凭证独立持久目录（与共享卷分开挂载，卷故障不影响凭证）
+      RECEIPT_DIR: /data/receipts
       HOST: 0.0.0.0
       PORT: "8000"
     volumes:
@@ -21,6 +23,10 @@ services:
       #   docker compose exec api ls -R /data/shared
       #   docker run --rm -v ups-shutdown-drill_shared-logs:/v alpine ls -R /v
       - shared-logs:/data/shared
+      # 受理凭证：独立命名卷，提交日志时同步写入并 fdatasync，
+      # 服务重启后仍可用于盘点核对。
+      #   docker compose exec api ls -R /data/receipts
+      - acceptance-receipts:/data/receipts
     restart: unless-stopped
     stop_grace_period: 10s
     healthcheck:
@@ -33,3 +39,5 @@ services:
 volumes:
   shared-logs:
     name: ups-shutdown-drill_shared-logs
+  acceptance-receipts:
+    name: ups-shutdown-drill_acceptance-receipts

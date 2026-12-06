@@ -223,13 +223,35 @@ def run_scenario(name: str, base: str) -> bool:
 
     # 回读共享卷实际落盘日志。
     status, volume = call("GET", f"/api/drills/{did}/volume/logs", base=base)
-    print(f"[6/6] 共享卷回读 HTTP {status}: root={volume.get('volume_root')} "
+    print(f"[6/8] 共享卷回读 HTTP {status}: root={volume.get('volume_root')} "
           f"files={volume.get('file_count')} records={volume.get('record_count')}")
     for f in volume.get("files", []):
         print(f"      📄 {f['path']}  ({f['record_count']} 条, {f['size_bytes']} B)")
         for rec in f["records"]:
             print(f"         - #{rec.get('seq')} [{rec.get('level')}] {rec.get('message')}")
     volume_ok = status == 200 and volume.get("record_count") == total_logs
+
+    # 盘点：按主机+序号核对受理凭证与卷上完整记录。
+    status, inv = call("GET", f"/api/drills/{did}/inventory", base=base)
+    print(f"[7/8] 盘点 HTTP {status}: status={inv.get('status')} "
+          f"receipts={inv.get('receipt_count')} persisted={inv.get('persisted_count')} "
+          f"pending={inv.get('pending_count')} not_persisted={inv.get('not_persisted_count')}")
+    for hid, h in (inv.get("hosts") or {}).items():
+        print(f"      {hid}: 凭证 {h['receipt_count']} 条，已落盘 {h['persisted_count']}，"
+              f"待落盘 {h['pending_count']}，未落盘 {h['not_persisted_count']}")
+    inventory_ok = (
+        status == 200
+        and inv.get("status") == "reconciled"
+        and inv.get("receipt_count") == total_logs
+        and inv.get("pending_count") == 0
+        and inv.get("not_persisted_count") == 0
+    )
+
+    # 核对凭证与卷确实在不同目录
+    status, inv2 = call("GET", f"/api/drills/{did}/inventory", base=base)
+    dirs_ok = status == 200 and inv2.get("receipts_dir") != inv2.get("volume_dir")
+    print(f"[8/8] 凭证目录={inv2.get('receipts_dir')} 卷目录={inv2.get('volume_dir')} "
+          f"-> {'OK' if dirs_ok else 'FAIL'}")
 
     # 判定核对。
     got_ids = {u["device_id"] for u in drill["unconfirmed_devices"]}
@@ -256,7 +278,8 @@ def run_scenario(name: str, base: str) -> bool:
           f"共享卷记录数={volume.get('record_count')}/{total_logs} -> {'OK' if volume_ok else 'FAIL'}；"
           f"迟到回执规则 -> {'OK' if late_ok else 'FAIL（本场景无迟到回执等待则视为 OK）' if spec['wait_late_seconds'] == 0 else 'FAIL'}")
 
-    checks = [phase_ok, unconf_ok, h1_ok, h2_ok, storage_gate_ok, rejection_ok, volume_ok]
+    checks = [phase_ok, unconf_ok, h1_ok, h2_ok, storage_gate_ok, rejection_ok, volume_ok,
+              inventory_ok, dirs_ok]
     if spec["wait_late_seconds"] > 0:
         checks.append(late_ok)
     passed = all(checks)

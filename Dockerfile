@@ -5,6 +5,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     SHARED_VOLUME_DIR=/data/shared \
+    RECEIPT_DIR=/data/receipts \
     HOST=0.0.0.0 \
     PORT=8000
 
@@ -20,11 +21,11 @@ COPY static ./static
 
 # 非 root 运行；命名卷首次挂载时会继承该目录属主
 RUN useradd --create-home --uid 10001 drill \
-    && mkdir -p /data/shared \
-    && chown -R drill:drill /data/shared /app
+    && mkdir -p /data/shared /data/receipts \
+    && chown -R drill:drill /data/shared /data/receipts /app
 USER drill
 
-VOLUME ["/data/shared"]
+VOLUME ["/data/shared", "/data/receipts"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=5s --timeout=3s --start-period=4s --retries=12 \

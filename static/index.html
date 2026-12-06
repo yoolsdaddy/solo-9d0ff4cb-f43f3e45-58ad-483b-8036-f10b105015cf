@@ -221,10 +221,18 @@
           <div id="volume"><div class="empty">创建演练并落盘后，这里直接读取卷上 JSONL 文件</div></div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>🧮 盘点核对（受理凭证 vs 卷上完整记录）
+          <span class="spacer" style="flex:1"></span>
+          <button class="ghost" style="padding:6px 10px" onclick="refreshInventory()">刷新盘点</button>
+        </h2>
+        <div id="inventory"><div class="empty">提交日志后，这里按主机和序号核对是否写进共享卷</div></div>
+      </div>
     </div>
   </div>
 </div>
-<footer>FastAPI 停机演练 · 状态保存在单进程内存，日志真实写入共享卷目录（Compose 命名卷 /data/shared）· 自测见 tests/ 与 scripts/api_drill.py</footer>
+<footer>FastAPI 停机演练 · 状态保存在单进程内存，日志真实写入共享卷目录（Compose 命名卷 /data/shared）；受理凭证独立持久化（/data/receipts）· 自测见 tests/ 与 scripts/</footer>
 
 <script>
 let currentId = null;
@@ -303,7 +311,8 @@ async function runScenario(name) {
     document.getElementById('cfgUps').value = c.ups_remaining_seconds;
     document.getElementById('cfgLostH1').checked = !!(c.hosts.h1 && c.hosts.h1.unreachable);
     document.getElementById('cfgLostH2').checked = !!(c.hosts.h2 && c.hosts.h2.unreachable);
-    await refreshVolume();
+      await refreshVolume();
+    await refreshInventory();
   } catch (e) { alert('场景启动失败：' + e.message); }
 }
 
@@ -414,8 +423,39 @@ function render(d) {
   lastPhase = d.phase;
 }
 
-async function refreshVolume() {
+async function refreshInventory() {
   if (!currentId) return;
+  try {
+    const inv = await api(`/api/drills/${currentId}/inventory`);
+    const box = document.getElementById('inventory');
+    const cls = { consistent: 'ok', disk_confirmed: 'ok', pending: 'warn',
+                  not_persisted: 'bad', unverifiable: 'muted' };
+    const label = { consistent: '已落盘', disk_confirmed: '已落盘(卷上)', pending: '待落盘',
+                    not_persisted: '未落盘', unverifiable: '无法核对' };
+    const head = `<div class="muted" style="margin-bottom:10px">
+      status=<b>${esc(inv.status)}</b> · 凭证 ${inv.receipt_count} · 已落盘 ${inv.persisted_count}
+      · 待落盘 <span class="lv-WARN">${inv.pending_count}</span>
+      · 未落盘 <span class="lv-ERROR">${inv.not_persisted_count}</span>
+      ${inv.unverifiable ? '· <span class="lv-WARN">该演练没有受理凭证，无法核对</span>' : ''}
+      <br>${esc(inv.summary)}<br>
+      <span class="muted">凭证目录 ${esc(inv.receipts_dir)} · 卷目录 ${esc(inv.volume_dir)}</span></div>`;
+    const rows = [];
+    Object.values(inv.hosts).forEach(h => {
+      if (!h.receipt_count) return;
+      rows.push(`<div class="volfile"><div class="vh"><b>${esc(h.name)}</b>
+        <span class="pill">凭证 ${h.receipt_count}</span>
+        <span class="pill">已落盘 ${h.persisted_count}</span>
+        <span class="pill">待落盘 ${h.pending_count}</span>
+        <span class="pill">未落盘 ${h.not_persisted_count}</span></div>
+        <pre>${esc(h.entries.map(e => `#${e.seq} [${label[e.status] || e.status}] ${e.message}`).join('\n'))}</pre></div>`);
+    });
+    box.innerHTML = head + (rows.join('') || '<div class="empty">暂无已受理日志</div>');
+  } catch (e) {
+    document.getElementById('inventory').innerHTML = '<div class="empty">盘点失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function refreshVolume() {  if (!currentId) return;
   try {
     const vd = await api(`/api/drills/${currentId}/volume/logs`);
     const box = document.getElementById('volume');
@@ -450,6 +490,7 @@ health();
 setInterval(health, 5000);
 setInterval(refresh, 600);
 setInterval(() => { if (currentId) refreshVolume(); }, 2000);
+setInterval(() => { if (currentId) refreshInventory(); }, 3000);
 </script>
 </body>
 </html>
