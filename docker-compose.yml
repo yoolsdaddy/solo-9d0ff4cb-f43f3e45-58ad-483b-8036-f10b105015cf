@@ -1,0 +1,35 @@
+# UPS 停电停机演练环境：一个 FastAPI 演练服务 + 一个真实共享卷命名卷。
+# 启动：docker compose up --build
+# 试跑：curl http://localhost:8000/healthz  或  python3 scripts/api_drill.py all
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ups-shutdown-drill:latest
+    container_name: ups-shutdown-drill-api
+    ports:
+      - "8000:8000"
+    environment:
+      # 容器内共享卷路径；app/volume.py 在此目录下按 drills/<id>/<host>.jsonl 落盘
+      SHARED_VOLUME_DIR: /data/shared
+      HOST: 0.0.0.0
+      PORT: "8000"
+    volumes:
+      # 两台日志主机与共享存储共用的“共享卷”：真实 Docker 命名卷，
+      # 可在宿主机/旁路容器中直接检查 JSONL：
+      #   docker compose exec api ls -R /data/shared
+      #   docker run --rm -v ups-shutdown-drill_shared-logs:/v alpine ls -R /v
+      - shared-logs:/data/shared
+    restart: unless-stopped
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      start_period: 4s
+      retries: 12
+
+volumes:
+  shared-logs:
+    name: ups-shutdown-drill_shared-logs

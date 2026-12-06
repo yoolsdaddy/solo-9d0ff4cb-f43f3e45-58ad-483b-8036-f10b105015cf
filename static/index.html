@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UPS 停电停机演练 · FastAPI</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --panel2: #273449; --line: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e;
+    --warn: #f59e0b; --bad: #ef4444; --chip: #0b1220;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+         background: linear-gradient(180deg,#0b1220,#0f172a 240px); color:var(--text); }
+  a { color:var(--accent); text-decoration:none; }
+  header { padding:18px 28px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+            border-bottom:1px solid var(--line); background:rgba(15,23,42,.85); position:sticky; top:0; z-index:5;}
+  header h1 { font-size:19px; margin:0; font-weight:700; }
+  header .sub { color:var(--muted); font-size:13px; }
+  .spacer { flex:1; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--ok); display:inline-block; margin-right:6px;
+         box-shadow:0 0 8px var(--ok); }
+  .wrap { max-width:1280px; margin:0 auto; padding:22px 28px 60px; display:grid; gap:18px; }
+  .grid { display:grid; gap:16px; }
+  .cols { grid-template-columns: 340px 1fr; align-items:start; }
+  @media (max-width:980px){ .cols{ grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .card h2 { font-size:15px; margin:0 0 14px; display:flex; align-items:center; gap:8px; }
+  .card h2 .tag { font-size:11px; font-weight:500; color:var(--muted); border:1px solid var(--line);
+                  padding:2px 8px; border-radius:999px; }
+  label.fld { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input[type=number], input[type=text], select {
+    width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line);
+    background:var(--chip); color:var(--text); font-size:13px; outline:none;
+  }
+  input:focus, select:focus { border-color:var(--accent); }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .check { display:flex; align-items:center; gap:8px; font-size:13px; margin:10px 0; cursor:pointer; }
+  .check input { width:16px; height:16px; accent-color:var(--bad); }
+  button { cursor:pointer; border:none; border-radius:9px; padding:10px 14px; font-size:13px;
+           font-weight:600; color:#06121f; background:var(--accent); transition:.15s; }
+  button:hover { filter:brightness(1.1); transform:translateY(-1px); }
+  button:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+  button.ghost { background:var(--panel2); color:var(--text); border:1px solid var(--line); }
+  button.danger { background:var(--bad); color:#fff; }
+  button.ok { background:var(--ok); }
+  button.warn { background:var(--warn); color:#1f1400; }
+  .btns { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+  .scen { display:grid; grid-template-columns:1fr; gap:8px; margin-top:12px; }
+  .scen button { text-align:left; background:var(--panel2); color:var(--text); border:1px solid var(--line);
+                 display:flex; flex-direction:column; gap:3px; padding:10px 12px; }
+  .scen button b { font-size:13px; }
+  .scen button span { font-size:11.5px; color:var(--muted); font-weight:400; line-height:1.5; }
+  .phase { display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:700;
+           padding:5px 12px; border-radius:999px; border:1px solid var(--line); }
+  .phase.ready { color:var(--accent); border-color:var(--accent); background:rgba(56,189,248,.08); }
+  .phase.outage { color:var(--warn); border-color:var(--warn); background:rgba(245,158,11,.1); animation:pulse 1.2s infinite; }
+  .phase.succeeded { color:var(--ok); border-color:var(--ok); background:rgba(34,197,94,.1); }
+  .phase.failed { color:#fff; border-color:var(--bad); background:rgba(239,68,68,.18); }
+  @keyframes pulse { 50% { opacity:.55; } }
+  .upsbar { height:12px; background:var(--chip); border-radius:999px; overflow:hidden; margin:10px 0 6px; border:1px solid var(--line);}
+  .upsbar > div { height:100%; background:linear-gradient(90deg,var(--ok),var(--accent)); transition:width .25s linear; }
+  .upsbar.low > div { background:linear-gradient(90deg,var(--warn),var(--bad)); }
+  .muted { color:var(--muted); font-size:12.5px; }
+  .hosts { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:860px){ .hosts{ grid-template-columns:1fr; } }
+  .host { background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:15px; }
+  .host h3 { margin:0 0 4px; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .badge { font-size:11px; padding:2px 9px; border-radius:999px; font-weight:700; border:1px solid var(--line); color:var(--muted);}
+  .badge.accepting { color:var(--accent); border-color:var(--accent); }
+  .badge.draining, .badge.shutting_down { color:var(--warn); border-color:var(--warn); }
+  .badge.confirmed { color:var(--ok); border-color:var(--ok); }
+  .badge.unreachable { color:#fff; background:var(--bad); border-color:var(--bad); }
+  .logs { margin:10px 0; max-height:230px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+  .logitem { background:var(--chip); border:1px solid var(--line); border-radius:8px; padding:7px 9px; font-size:12px; line-height:1.5; }
+  .logitem .meta { color:var(--muted); font-size:10.5px; display:flex; gap:8px; flex-wrap:wrap; margin-bottom:2px; }
+  .lv { font-weight:700; } .lv-ERROR,.lv-CRITICAL{color:#f87171;} .lv-WARN{color:#fbbf24;}
+  .lv-INFO,.lv-NOTICE{color:#7dd3fc;} .lv-DEBUG{color:var(--muted);}
+  .persist-yes { color:var(--ok); } .persist-no { color:var(--warn); }
+  .logform { display:flex; gap:6px; }
+  .logform input { flex:1; } .logform select { width:78px; }
+  .verdict { border-radius:14px; padding:16px 18px; border:1px solid; display:none; }
+  .verdict.show { display:block; }
+  .verdict.ok { border-color:var(--ok); background:rgba(34,197,94,.09); }
+  .verdict.bad { border-color:var(--bad); background:rgba(239,68,68,.1); }
+  .verdict h2 { margin:0 0 8px; font-size:17px; }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .chipdev { background:var(--chip); border:1px solid var(--bad); color:#fca5a5; border-radius:8px;
+             padding:5px 10px; font-size:12.5px; }
+  .late { margin-top:10px; font-size:12.5px; color:#fcd34d; }
+  .timeline { max-height:420px; overflow:auto; display:flex; flex-direction:column; gap:0; }
+  .ev { display:grid; grid-template-columns:64px 130px 1fr; gap:10px; padding:8px 4px; border-bottom:1px dashed var(--line); font-size:12.5px; line-height:1.55;}
+  .ev .t { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .ev .ty { color:var(--accent); font-family:ui-monospace,monospace; font-size:11px; word-break:break-all; }
+  .ev.ev-drill_failed .msg, .ev.ev-late_ack_ignored .msg { color:#fca5a5; }
+  .ev.ev-drill_succeeded .msg { color:#86efac; }
+  .volfile { margin-bottom:12px; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .volfile .vh { background:var(--panel2); padding:9px 12px; font-size:12.5px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+  .volfile pre { margin:0; padding:10px 12px; max-height:260px; overflow:auto; font-size:11.5px;
+                 font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#cbd5e1; background:var(--chip); }
+  .empty { color:var(--muted); font-size:13px; padding:14px; text-align:center; }
+  .mono { font-family:ui-monospace,monospace; }
+  .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .pill { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 10px;}
+  footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
+  ::-webkit-scrollbar { width:9px; height:9px; } ::-webkit-scrollbar-thumb { background:#334155; border-radius:9px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>🛰️ UPS 停电停机演练 <span class="pill">FastAPI · asyncio 状态机</span></h1>
+    <div class="sub">断电 → 拒收新日志 → 已受理日志落共享卷 → 双主机确认关机 → 存储停机 → UPS 时限终判</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="muted"><span class="dot" id="healthDot"></span><span id="healthText">连接中…</span></span>
+  <a href="/docs" target="_blank">📖 Swagger / OpenAPI</a>
+</header>
+
+<div class="wrap">
+  <div class="grid cols">
+    <!-- 左：参数与控制 -->
+    <div class="card">
+      <h2>① 演练参数 <span class="tag">断电前可改</span></h2>
+      <div class="row2">
+        <div>
+          <label class="fld">落盘延迟（秒/条）</label>
+          <input id="cfgFlush" type="number" min="0" step="0.05" value="0.35">
+        </div>
+        <div>
+          <label class="fld">主机关机回执延迟（秒）</label>
+          <input id="cfgAck" type="number" min="0" step="0.05" value="0.8">
+        </div>
+      </div>
+      <div class="row2">
+        <div>
+          <label class="fld">存储关机回执延迟（秒）</label>
+          <input id="cfgStorageAck" type="number" min="0" step="0.05" value="0.8">
+        </div>
+        <div>
+          <label class="fld">UPS 剩余供电（秒）</label>
+          <input id="cfgUps" type="number" min="0.1" step="0.5" value="12">
+        </div>
+      </div>
+      <label class="fld">失联主机（供电窗口内无回执，终判后模拟迟到回执）</label>
+      <label class="check"><input type="checkbox" id="cfgLostH1"> h1 日志主机失联</label>
+      <label class="check"><input type="checkbox" id="cfgLostH2"> h2 日志主机失联</label>
+      <div class="btns">
+        <button id="btnCreate" onclick="createDrill()">创建演练</button>
+        <button class="danger" id="btnOutage" onclick="triggerOutage()" disabled>⚡ 触发断电</button>
+      </div>
+      <div class="scen">
+        <div class="muted" style="margin-top:12px">② 一键内置场景（自动建演练、提交日志、断电）：</div>
+        <button onclick="runScenario('normal')"><b>✅ 正常停机</b><span>双主机落盘+回执 → 存储确认，UPS 内成功</span></button>
+        <button onclick="runScenario('lost-contact')"><b>📵 失联超时</b><span>h2 失联，h1 照常收尾；UPS 耗尽判失败并列设备；迟到回执不改判</span></button>
+        <button onclick="runScenario('storage-timeout')"><b>⏱️ 存储超时</b><span>主机全确认，存储回执慢于 UPS → 仅存储未确认</span></button>
+      </div>
+    </div>
+
+    <!-- 右：状态 -->
+    <div class="grid">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0">演练状态</h2>
+          <span id="phaseBadge" class="phase ready">未创建</span>
+          <span class="pill mono" id="drillId">—</span>
+          <span class="spacer" style="flex:1"></span>
+          <span class="muted" id="upsText">UPS —</span>
+        </div>
+        <div class="upsbar" id="upsBarWrap"><div id="upsBar" style="width:100%"></div></div>
+        <div class="verdict" id="verdict"></div>
+      </div>
+
+      <div class="hosts">
+        <div class="host" id="host-h1">
+          <h3>🖥️ 日志主机 h1 <span class="badge" id="badge-h1">—</span></h3>
+          <div class="muted" id="meta-h1">创建演练后显示</div>
+          <div class="logs" id="logs-h1"><div class="empty">暂无日志</div></div>
+          <div class="logform">
+            <select id="level-h1">
+              <option>INFO</option><option>NOTICE</option><option>WARN</option>
+              <option>ERROR</option><option>CRITICAL</option><option>DEBUG</option>
+            </select>
+            <input id="msg-h1" type="text" placeholder="输入日志内容，回车提交到 h1"
+                   onkeydown="if(event.key==='Enter')submitLog('h1')">
+            <button onclick="submitLog('h1')">提交</button>
+          </div>
+        </div>
+        <div class="host" id="host-h2">
+          <h3>🖥️ 日志主机 h2 <span class="badge" id="badge-h2">—</span></h3>
+          <div class="muted" id="meta-h2">创建演练后显示</div>
+          <div class="logs" id="logs-h2"><div class="empty">暂无日志</div></div>
+          <div class="logform">
+            <select id="level-h2">
+              <option>INFO</option><option>NOTICE</option><option>WARN</option>
+              <option>ERROR</option><option>CRITICAL</option><option>DEBUG</option>
+            </select>
+            <input id="msg-h2" type="text" placeholder="输入日志内容，回车提交到 h2"
+                   onkeydown="if(event.key==='Enter')submitLog('h2')">
+            <button onclick="submitLog('h2')">提交</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>💾 共用存储（共享卷设备） <span class="tag" id="badge-storage">idle</span></h2>
+        <div class="muted" id="meta-storage">闸门规则：两台日志主机都确认关机后才下发停机指令。</div>
+      </div>
+
+      <div class="grid cols" style="grid-template-columns:1fr 1fr">
+        <div class="card">
+          <h2>🧾 事件时间线 <span class="tag" id="evCount">0</span></h2>
+          <div class="timeline" id="timeline"><div class="empty">尚无事件</div></div>
+        </div>
+        <div class="card">
+          <h2>📦 共享卷实际落盘日志
+            <span class="spacer" style="flex:1"></span>
+            <button class="ghost" style="padding:6px 10px" onclick="refreshVolume()">刷新卷</button>
+          </h2>
+          <div id="volume"><div class="empty">创建演练并落盘后，这里直接读取卷上 JSONL 文件</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>FastAPI 停机演练 · 状态保存在单进程内存，日志真实写入共享卷目录（Compose 命名卷 /data/shared）· 自测见 tests/ 与 scripts/api_drill.py</footer>
+
+<script>
+let currentId = null;
+let seenEvents = 0;
+let lastPhase = null;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* ignore */ }
+  if (!res.ok) {
+    const msg = (body && body.error && body.error.message) || (body && JSON.stringify(body.detail)) || res.status;
+    throw new Error(msg);
+  }
+  return body;
+}
+
+function configFromForm() {
+  return {
+    flush_delay_seconds: parseFloat(document.getElementById('cfgFlush').value || '0.5'),
+    shutdown_ack_delay_seconds: parseFloat(document.getElementById('cfgAck').value || '1'),
+    storage_ack_delay_seconds: parseFloat(document.getElementById('cfgStorageAck').value || '1'),
+    ups_remaining_seconds: parseFloat(document.getElementById('cfgUps').value || '15'),
+    late_ack_delay_seconds: 1.2,
+    hosts: {
+      h1: { unreachable: document.getElementById('cfgLostH1').checked },
+      h2: { unreachable: document.getElementById('cfgLostH2').checked }
+    }
+  };
+}
+
+async function createDrill(cfg) {
+  try {
+    const d = await api('/api/drills', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(cfg || configFromForm())
+    });
+    currentId = d.id; seenEvents = 0; lastPhase = null;
+    document.getElementById('drillId').textContent = d.id;
+    await refresh();
+  } catch (e) { alert('创建演练失败：' + e.message); }
+}
+
+async function triggerOutage() {
+  if (!currentId) return;
+  try { await api(`/api/drills/${currentId}/power-outage`, {method:'POST'}); await refresh(); }
+  catch (e) { alert('触发断电失败：' + e.message); }
+}
+
+async function submitLog(hostId) {
+  if (!currentId) { alert('请先创建演练'); return; }
+  const input = document.getElementById('msg-' + hostId);
+  const message = input.value.trim();
+  if (!message) return;
+  const level = document.getElementById('level-' + hostId).value;
+  try {
+    await api(`/api/drills/${currentId}/hosts/${hostId}/logs`, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({message, level})
+    });
+    input.value = '';
+    await refresh();
+  } catch (e) { alert('提交日志被拒：' + e.message); await refresh(); }
+}
+
+async function runScenario(name) {
+  try {
+    const d = await api(`/api/scenarios/${name}/run`, {method:'POST'});
+    currentId = d.id; seenEvents = 0; lastPhase = null;
+    document.getElementById('drillId').textContent = d.id;
+    // 同步表单展示场景参数
+    const c = d.config;
+    document.getElementById('cfgFlush').value = c.flush_delay_seconds;
+    document.getElementById('cfgAck').value = c.shutdown_ack_delay_seconds;
+    document.getElementById('cfgStorageAck').value = c.storage_ack_delay_seconds;
+    document.getElementById('cfgUps').value = c.ups_remaining_seconds;
+    document.getElementById('cfgLostH1').checked = !!(c.hosts.h1 && c.hosts.h1.unreachable);
+    document.getElementById('cfgLostH2').checked = !!(c.hosts.h2 && c.hosts.h2.unreachable);
+    await refreshVolume();
+  } catch (e) { alert('场景启动失败：' + e.message); }
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+function phaseLabel(p) { return {ready:'● 待机（市电正常）', outage:'⚡ 断电演练进行中', succeeded:'✅ 演练成功', failed:'❌ 演练失败'}[p] || p; }
+function hostBadgeClass(p, unrep) {
+  if (p === 'confirmed') return 'confirmed';
+  if (unrep && (p === 'shutting_down' || p === 'draining')) return 'unreachable';
+  return p;
+}
+function hostBadgeText(h) {
+  if (h.phase === 'confirmed') return '已确认关机';
+  if (h.phase === 'draining') return '落盘中…';
+  if (h.phase === 'shutting_down') return h.unreachable ? '失联·无回执' : '关机中…';
+  return '受理日志中';
+}
+
+function renderHost(h) {
+  const badge = document.getElementById('badge-' + h.id);
+  badge.className = 'badge ' + hostBadgeClass(h.phase, h.unreachable);
+  badge.textContent = hostBadgeText(h);
+  document.getElementById('meta-' + h.id).innerHTML =
+    `落盘延迟 ${h.flush_delay_seconds}s/条 · 回执延迟 ${h.ack_delay_seconds}s · ` +
+    `已受理 ${h.accepted_log_count} / 已落盘 ${h.persisted_log_count}` +
+    (h.confirmed_elapsed_seconds != null ? ` · 确认于 t+${h.confirmed_elapsed_seconds}s` : '');
+  const box = document.getElementById('logs-' + h.id);
+  if (!h.logs.length) { box.innerHTML = '<div class="empty">暂无日志</div>'; return; }
+  box.innerHTML = h.logs.slice().reverse().map(r => `
+    <div class="logitem">
+      <div class="meta">
+        <span class="lv lv-${r.level}">${r.level}</span>
+        <span>#${r.seq}</span>
+        <span>${esc(r.accepted_wall.slice(11,23))}</span>
+        ${r.persisted
+          ? `<span class="persist-yes">✓ 已落盘 ${esc(r.volume_path || '')}</span>`
+          : `<span class="persist-no">⏳ 待落盘（${r.flush_delay_seconds}s）</span>`}
+      </div>
+      <div>${esc(r.message)}</div>
+    </div>`).join('');
+}
+
+function render(d) {
+  const badge = document.getElementById('phaseBadge');
+  badge.className = 'phase ' + d.phase;
+  badge.textContent = phaseLabel(d.phase);
+  document.getElementById('btnOutage').disabled = d.phase !== 'ready';
+  document.getElementById('btnCreate').disabled = d.phase !== 'ready' && !!currentId;
+
+  const rem = d.ups.remaining_seconds, budget = d.ups.budget_seconds;
+  const pct = d.phase === 'ready' ? 100 : Math.max(0, Math.min(100, rem / budget * 100));
+  const bar = document.getElementById('upsBar');
+  bar.style.width = pct + '%';
+  document.getElementById('upsBarWrap').className = 'upsbar' + (pct < 30 ? ' low' : '');
+  document.getElementById('upsText').textContent =
+    d.phase === 'ready' ? `UPS 预算 ${budget}s（断电后开始倒计时）`
+      : `UPS 剩余 ${rem.toFixed(2)}s / ${budget}s` + (d.elapsed_seconds_since_outage != null ? ` · 已过 t+${d.elapsed_seconds_since_outage}s` : '');
+
+  renderHost(d.hosts.h1); renderHost(d.hosts.h2);
+
+  const st = d.storage;
+  const sb = document.getElementById('badge-storage');
+  sb.textContent = {idle:'idle · 未下发指令', commanded:'commanded · 已下发，等回执',
+    shutting_down:'shutting_down', confirmed:'confirmed · 已确认关机'}[st.phase] || st.phase;
+  sb.style.color = st.phase === 'confirmed' ? 'var(--ok)' : st.phase === 'idle' ? 'var(--muted)' : 'var(--warn)';
+  document.getElementById('meta-storage').innerHTML =
+    `回执延迟 ${st.ack_delay_seconds}s` +
+    (st.command_elapsed_seconds != null ? ` · 指令下发于 t+${st.command_elapsed_seconds}s` : '') +
+    (st.confirmed_elapsed_seconds != null ? ` · 确认于 t+${st.confirmed_elapsed_seconds}s` : '') +
+    ` ｜ 当前状态：<b>${esc(st.phase)}</b>`;
+
+  // 终判横幅
+  const v = document.getElementById('verdict');
+  if (d.phase === 'succeeded') {
+    v.className = 'verdict show ok';
+    v.innerHTML = `<h2>🎉 演练成功</h2><div>两台日志主机与共享存储均在 UPS 供电耗尽前确认关机。</div>`;
+  } else if (d.phase === 'failed') {
+    v.className = 'verdict show bad';
+    v.innerHTML = `<h2>❌ 演练失败：UPS 供电耗尽仍有设备未确认关机</h2>
+      <div class="muted">原因 ${esc(d.failure_reason || 'ups_exhausted')}；此后不再下发停机指令。</div>
+      <div class="chips">${d.unconfirmed_devices.map(u =>
+        `<span class="chipdev">${esc(u.name)}（${esc(u.kind)} · ${esc(u.state)}）<br><span class="muted">${esc(u.detail)}</span></span>`).join('')}</div>
+      ${d.late_receipts.length ? `<div class="late">📥 终判后收到 ${d.late_receipts.length} 条迟到回执，已登记但不改判：
+        <div class="chips">${d.late_receipts.map(r => `<span class="pill" style="color:#fcd34d;border-color:#92400e">${esc(r.device_name)} · ${esc(r.source)}</span>`).join('')}</div></div>` : ''}`;
+  } else { v.className = 'verdict'; v.innerHTML = ''; }
+
+  // 事件增量渲染
+  const tl = document.getElementById('timeline');
+  if (d.events.length === 0) { tl.innerHTML = '<div class="empty">尚无事件</div>'; }
+  else {
+    const fresh = d.events.slice(seenEvents);
+    if (seenEvents === 0) tl.innerHTML = '';
+    for (const e of fresh) {
+      const div = document.createElement('div');
+      div.className = 'ev ev-' + e.type;
+      div.innerHTML = `<span class="t">${e.elapsed_seconds_since_outage == null ? '—' : 't+' + e.elapsed_seconds_since_outage.toFixed(2) + 's'}</span>
+        <span class="ty">${esc(e.type)}</span><span class="msg">${esc(e.message)}</span>`;
+      tl.appendChild(div);
+    }
+    seenEvents = d.events.length;
+    tl.scrollTop = tl.scrollHeight;
+  }
+  document.getElementById('evCount').textContent = d.events.length;
+
+  if (d.phase !== lastPhase && (d.phase === 'succeeded' || d.phase === 'failed')) {
+    refreshVolume();
+  }
+  lastPhase = d.phase;
+}
+
+async function refreshVolume() {
+  if (!currentId) return;
+  try {
+    const vd = await api(`/api/drills/${currentId}/volume/logs`);
+    const box = document.getElementById('volume');
+    if (!vd.files.length) { box.innerHTML = '<div class="empty">卷目录下暂无 JSONL 文件</div>'; return; }
+    box.innerHTML = vd.files.map(f => `
+      <div class="volfile">
+        <div class="vh"><b class="mono">${esc(f.path)}</b>
+          <span class="pill">${f.record_count} 条</span><span class="pill">${f.size_bytes} B</span></div>
+        <pre>${esc(f.records.map(r => JSON.stringify(r)).join('\n'))}</pre>
+      </div>`).join('');
+  } catch (e) { document.getElementById('volume').innerHTML = '<div class="empty">读取卷失败：' + esc(e.message) + '</div>'; }
+}
+
+async function refresh() {
+  if (!currentId) return;
+  try { render(await api(`/api/drills/${currentId}`)); }
+  catch (e) { console.warn(e); }
+}
+
+async function health() {
+  try {
+    const h = await api('/healthz');
+    document.getElementById('healthDot').style.background = 'var(--ok)';
+    document.getElementById('healthText').textContent = 'API 在线 v' + h.version;
+  } catch (e) {
+    document.getElementById('healthDot').style.background = 'var(--bad)';
+    document.getElementById('healthText').textContent = 'API 不可达';
+  }
+}
+
+health();
+setInterval(health, 5000);
+setInterval(refresh, 600);
+setInterval(() => { if (currentId) refreshVolume(); }, 2000);
+</script>
+</body>
+</html>
